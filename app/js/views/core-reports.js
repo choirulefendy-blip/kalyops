@@ -102,6 +102,22 @@ export function nota(db, f) {
         ${card('Rekap per jam', hourTbl, { cls: 'span2' })}</div>${listCard}`;
   });
 }
+
+// 2.24 · Outlet tanpa integrasi Kaly Core tidak mencatat biaya bahan, jadi kolom COGS dan turunannya
+// dibuang dari unduhan (bukan diisi angka perkiraan).
+const COGS_COLS = ['COGS', 'Gross Profit', 'Gross Margin'];
+const cogsOff = (db, f) => (f.locs || []).length > 0 && f.locs.every((L) => !D.coreOn(db, L));
+function dropCogs(rows) {
+  let idx = [];
+  return rows.map((r) => {
+    if (!Array.isArray(r)) return r;
+    if (r.some((c) => COGS_COLS.includes(c))) idx = r.map((c, i) => (COGS_COLS.includes(c) ? i : -1)).filter((i) => i >= 0);
+    if (r.length === 1 && /COGS/.test(String(r[0]))) return [''];
+    return idx.length && r.length > Math.max(...idx) ? r.filter((_, i) => !idx.includes(i)) : r;
+  });
+}
+const csvOut = (db, f, name, rows) => downloadCSV(name, cogsOff(db, f) ? dropCogs(rows) : rows);
+
 export function notaCsv(db, f, data) {
   const d = data || cache.nota?.data;
   if (!d) return toast('Laporan belum selesai dimuat', 'warn');
@@ -173,7 +189,7 @@ export function katCsv(db, f) {
   const row = (c) => { const net = N0(c.net), h = N0(c.hpp);
     return [c.name, N0(c.qty), N0(c.qtyRef), N0(c.value), neg(c.disc), neg(c.refund), net, h, net - h, marg(net, h)]; };
   const T = d.totals || {}, tnet = N0(T.net), thpp = N0(T.hpp);
-  downloadCSV(`category-sales-${dayKey(f.from)}-${dayKey(f.to)}.csv`, [
+  csvOut(db, f, `category-sales-${dayKey(f.from)}-${dayKey(f.to)}.csv`, [
     ['Category Name', 'Item Sold', 'Item Refunded', 'Gross Sales', 'Discount', 'Refund', 'Net Sales', 'COGS', 'Gross Profit', 'Gross Margin'],
     ...d.cats.map(row),
     ['Total', N0(T.qty), N0(T.qtyRef), N0(T.value), neg(T.disc), neg(T.refund), tnet, thpp, tnet - thpp, marg(tnet, thpp)],
@@ -334,7 +350,7 @@ export function itemCsv(db, f) {
   const HEAD = ['Item Name', 'Item Variant Name', 'Category Name', 'SKU', 'Item Sold', 'Item Refunded',
     'Gross Sales', 'Discount', 'Refund', 'Net Sales', 'COGS', 'Gross Profit', 'Gross Margin'];
   const T = d.totals, tnet = N0(T.net), thpp = N0(T.hpp);
-  downloadCSV(`item-sales-${dayKey(f.from)}-${dayKey(f.to)}.csv`, [
+  csvOut(db, f, `item-sales-${dayKey(f.from)}-${dayKey(f.to)}.csv`, [
     HEAD,
     ...d.items.map(row),
     ['Total', '', '', '', N0(T.qty), N0(T.qtyRef), N0(T.value), neg(T.disc), neg(T.refund), tnet, thpp, tnet - thpp, marg(tnet, thpp)],

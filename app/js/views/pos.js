@@ -56,7 +56,7 @@ function ensureOrder(d, ctx) {
     o.res = p.res;
     const r = d.reservations.find((x) => x.id === p.res);
     if (r) {
-      r.status = 'datang'; r.order = o.id;
+      r.status = 'datang'; r.order = o.id; o.pax = r.pax || null;
       // 2.23 · Menu pre-order dari reservasi masuk ke bill sebagai pesanan draft (belum dikirim ke dapur)
       for (const it of (r.items || [])) { const ln = D.addLine(d, o, it.m, it.q, it.note || ''); if (ln) ln.pre = true; }
     }
@@ -298,6 +298,7 @@ function billPanel(ctx) {
       <div class="row-xs">${o.table ? `<button class="btn-icon" data-a="moveTbl" aria-label="Pindah meja" title="Pindah ke meja lain">${ic('arrow-left-right')}</button>` : ''}<button class="btn-icon" data-a="more" aria-label="Aksi lain" title="Pindah, gabung, split, batal">${ic('menu')}</button><button class="btn-icon" data-a="clearSel" aria-label="Tutup bill">${ic('x')}</button></div></div>
     <div class="bill-cust">
       <input class="inp inp-sm" id="pos-cust" data-a-change="cust" placeholder="Nama pelanggan" value="${esc(o.cust?.name || '')}">
+      <input class="inp inp-sm inp-pax" type="number" min="1" max="99" data-a-change="pax" placeholder="Pax" aria-label="Jumlah tamu (pax)" title="Jumlah tamu (pax)" value="${o.pax || ''}">
       ${m ? `<button class="mem-chip" data-a="member">${ic('award', 15)} ${esc(m.name)} <span class="badge b-gold">${esc(t.name)}</span> ${num(m.points)} poin</button><button class="btn-icon sm" data-a="unlinkMember" aria-label="Lepas member">${ic('x', 15)}</button>` : `<button class="btn btn-sm" data-a="member">${ic('award', 15)} Member</button>`}
     </div>
     ${o.status === 'open' ? `<input class="inp inp-sm bill-note" data-a-change="orderNote" maxlength="300" placeholder="Catatan pesanan (umum), mis. tanpa es, dibungkus" value="${esc(o.note || '')}" aria-label="Catatan pesanan umum">` : (o.note ? `<p class="res-note">Catatan: ${esc(o.note)}</p>` : '')}
@@ -455,11 +456,12 @@ export default {
     if (isOwner(ctx)) return ownerView(ctx);
     // Dibuka dari notifikasi: #/pos?order=… (buka bill itu) atau #/pos?tab=siap
     if (ctx.q.seat) {   // dari notifikasi "tamu duduk"
-      const tid = ctx.q.seat, o = tableOrder(db, ctx.outlet, tid), r = !o && upcomingRes(db, tid);
+      // 2.24 · Dari Kaly Book "Tamu datang": reservasi dikirim langsung (?res=), walau tamu datang jauh sebelum jamnya
+      const tid = ctx.q.seat, o = tableOrder(db, ctx.outlet, tid), r = !o && ((ctx.q.res && db.reservations.find((x) => x.id === ctx.q.res)) || upcomingRes(db, tid));
       if (o) { ui.orderId = o.id; ui.pending = null; ui.tab = homeTab(ctx); }
-      else if (r && r.status === 'datang') seatBill(db, r, tid);
+      else if (r && r.status === 'datang') { seatBill(db, r, tid); if ((r.items || []).length) setTimeout(() => { if (ui.pending && !ui.orderId) { openSeatedBill(ctx, r, tid); rerender(); } }); }
       else ui.tab = homeTab(ctx);
-      delete ctx.q.seat;
+      delete ctx.q.seat; delete ctx.q.res;
       try { history.replaceState(null, '', '#/pos'); } catch {}
     }
     if (ctx.q.order || ctx.q.tab) {
@@ -632,6 +634,8 @@ export default {
       await op(o.id, () => API.voidLine(l.id, reason));
       toast(l.s === 'draft' ? 'Item dihapus' : 'Item dibatalkan dan dicatat di laporan fraud', 'warn'); rerender();
     },
+    // 2.24 · Jumlah tamu (pax) per bill
+    pax(el) { const oid = ui.orderId, v = Math.max(0, Math.min(99, Math.floor(Number(el.value) || 0))) || null; local((d) => { const o = D.order(d, oid); o.pax = v; }); op(oid, () => API.updateOrder(oid, { pax: v })).catch(failToast); },
     cust(el) { const oid = ui.orderId, v = el.value.trim(); local((d) => { const o = D.order(d, oid); o.cust = { ...(o.cust || {}), name: v }; }); op(oid, () => API.updateOrder(oid, { custName: v })).catch(failToast); },
     orderNote(el) { const oid = ui.orderId, v = el.value.trim(); local((d) => { const o = D.order(d, oid); if (o) o.note = v; }); op(oid, () => API.updateOrder(oid, { note: v })).catch(failToast); },
     async send(el, e, ctx) {
@@ -946,13 +950,16 @@ function payModal(ctx) {
     const cashGiven = single && tendered ? Number(tendered) : sum(rows.filter((r) => r.m === 'cash'), (r) => Number(r.a) || 0);
     const change = single ? Math.max(0, cashGiven - (b.total - resDP)) : Math.max(0, paidTotal - b.total);
     const short = Math.max(0, b.total - paidTotal);
-    const PAY_SEL = Object.entries(D.PAY).filter(([k]) => k !== 'dp');
+    // 2.24 · Kartu dipecah jadi EDC Mandiri & EDC BCA (metode tetap 'card', bank dicatat di ref); "Tagih nanti" tidak lagi ditawarkan
+    const PAY_SEL = Object.entries(D.PAY).filter(([k]) => !['dp', 'bill', 'card'].includes(k)).flatMap(([k, v]) => k === 'qris'
+      ? [[k, v], ['card', { ...v, icon: 'credit-card', label: 'EDC Mandiri' }, 'EDC Mandiri'], ['card', { ...v, icon: 'credit-card', label: 'EDC BCA' }, 'EDC BCA']] : [[k, v]]);
+    const payLbl = (r) => (r.m === 'card' && r.ref ? r.ref : D.PAY[r.m]?.label || r.m);
     return `${resDP > 0 ? `<div class="dp-notice">${ic('calendar-check', 15)} DP sudah dibayar <b>${rp(resDP)}</b> · Sisa tagihan <b>${rp(Math.max(0, b.total - resDP))}</b></div>` : ''}
       <div class="pay-total"><small>Total tagihan ${esc(o.no)}</small><b>${rp(b.total)}</b></div>
-      <div class="pay-methods">${PAY_SEL.map(([k, v]) => `<button class="pm ${freePays.length === 1 && freePays[0].m === k ? 'on' : ''}" data-pm="${k}">${ic(v.icon, 20)}<span>${v.label}</span></button>`).join('')}</div>
+      <div class="pay-methods">${PAY_SEL.map(([k, v, ref]) => `<button class="pm ${freePays.length === 1 && freePays[0].m === k && (!ref || freePays[0].ref === ref) ? 'on' : ''}" data-pm="${k}" data-pref="${ref || ''}">${ic(v.icon, 20)}<span>${v.label}</span></button>`).join('')}</div>
       <div class="pay-rows">${rows.map((r, i) => r.fixed
         ? `<div class="pay-row pay-row-dp"><span class="badge b-ok">${D.PAY[r.m]?.label || 'DP'}</span><span class="dp-fixed">${rp(r.a)}</span></div>`
-        : `<div class="pay-row"><span class="badge b-mute">${D.PAY[r.m]?.label || r.m}</span><input class="inp" type="number" data-ra="${i}" value="${r.a}" aria-label="Jumlah ${D.PAY[r.m]?.label || r.m}">${r.m === 'deposit' ? `<input class="inp" data-rc="${i}" placeholder="No. kartu KD-0001" value="${esc(r.card)}">` : ''}${r.m === 'other' ? `<input class="inp" data-rr="${i}" placeholder="e. Foto produk, e. Acara" value="${esc(r.ref || '')}">` : ''}${r.m === 'bill' ? `<input class="inp" data-rd="${i}" placeholder="Ditagih ke (nama / instansi)" value="${esc(r.debtor || '')}"><input class="inp" type="date" data-ru="${i}" title="Jatuh tempo (opsional)" value="${esc(r.due || '')}">` : ''}${freePays.length > 1 ? `<button class="btn-icon sm" data-rx="${i}" aria-label="Hapus">${ic('x', 15)}</button>` : ''}</div>`
+        : `<div class="pay-row"><span class="badge b-mute">${esc(payLbl(r))}</span><input class="inp" type="number" data-ra="${i}" value="${r.a}" aria-label="Jumlah ${D.PAY[r.m]?.label || r.m}">${r.m === 'deposit' ? `<input class="inp" data-rc="${i}" placeholder="No. kartu KD-0001" value="${esc(r.card)}">` : ''}${r.m === 'other' ? `<input class="inp" data-rr="${i}" placeholder="e. Foto produk, e. Acara" value="${esc(r.ref || '')}">` : ''}${r.m === 'bill' ? `<input class="inp" data-rd="${i}" placeholder="Ditagih ke (nama / instansi)" value="${esc(r.debtor || '')}"><input class="inp" type="date" data-ru="${i}" title="Jatuh tempo (opsional)" value="${esc(r.due || '')}">` : ''}${freePays.length > 1 ? `<button class="btn-icon sm" data-rx="${i}" aria-label="Hapus">${ic('x', 15)}</button>` : ''}</div>`
       ).join('')}</div>
       <div class="row wrap"><button class="btn btn-sm" data-add-row>${ic('plus', 14)} Tambah metode</button><span class="split-eq"><button class="btn btn-sm" data-equal>${ic('split', 14)} Bagi rata untuk</button><input class="inp inp-xs" type="number" id="split-n" min="2" max="20" value="${freePays.length > 1 ? freePays.length : 2}" aria-label="Jumlah orang"><span class="muted sm">orang</span></span></div>
       ${rows.some((r) => r.m === 'qris') ? `<div class="qris-box">${qrisUrl(db.settings) ? `<img class="qris-img" src="${qrisUrl(db.settings)}" alt="QRIS toko">` : ''}<p>${qrisUrl(db.settings) ? 'Minta pelanggan scan QRIS ini (juga tampil di layar pelanggan) dan membayar' : 'Minta pelanggan scan QRIS di meja kasir dan membayar'} <b>${rp(rows.find((r) => r.m === 'qris').a)}</b>. Tekan Bayar setelah notifikasi dana masuk terlihat.${qrisUrl(db.settings) ? '' : ' Gambar QRIS bisa diunggah di Kaly Order, tab Pengaturan.'}</p></div>` : ''}
@@ -969,8 +976,8 @@ function payModal(ctx) {
         const pm = e.target.closest('[data-pm]');
         if (pm) {
           const freeIdx = rows.findIndex((r) => !r.fixed);
-          if (rows.filter((r) => !r.fixed).length === 1) rows[freeIdx].m = pm.dataset.pm;
-          else { const last = rows.filter((r) => !r.fixed); last[last.length - 1].m = pm.dataset.pm; }
+          const tgt = rows.filter((r) => !r.fixed).length === 1 ? rows[freeIdx] : rows.filter((r) => !r.fixed).slice(-1)[0];
+          tgt.m = pm.dataset.pm; if (pm.dataset.pref) tgt.ref = pm.dataset.pref; else if (tgt.m !== 'other') tgt.ref = '';
           tendered = ''; return redraw();
         }
         if (e.target.closest('[data-add-row]')) { const rest = Math.max(0, b.total - sum(rows, (r) => Number(r.a) || 0)); rows.push({ m: 'qris', a: rest, card: '' }); return redraw(); }
@@ -993,7 +1000,7 @@ function payModal(ctx) {
         const btn = ev.currentTarget;
         const freePaysNow = rows.filter((r) => !r.fixed);
         const single = freePaysNow.length === 1 && freePaysNow[0].m === 'cash';
-        const pays = rows.map((r) => ({ m: r.m, a: Number(r.a) || 0, ...(r.m === 'deposit' ? { card: r.card } : {}), ...(r.m === 'other' && r.ref ? { ref: r.ref } : {}),
+        const pays = rows.map((r) => ({ m: r.m, a: Number(r.a) || 0, ...(r.m === 'deposit' ? { card: r.card } : {}), ...((r.m === 'other' || r.m === 'card') && r.ref ? { ref: r.ref } : {}),
           ...(r.m === 'bill' ? { debtor: r.debtor || '', ...(r.due ? { due: r.due } : {}) } : {}) }));
         if (single && tendered) { const cashRow = pays.find((p) => p.m === 'cash'); if (cashRow) cashRow.a = Number(tendered); }
         const tend = pays.filter((p) => p.m === 'cash').reduce((s, p) => s + p.a, 0);
@@ -1022,6 +1029,13 @@ function payModal(ctx) {
         if (!res?.ok) { paying = false; btn.disabled = false; return toast(res?.msg || 'Pembayaran gagal', 'err'); }
         res.change = Number(res.change) || 0; res.earned = Number(res.earned) || 0;
         await Promise.all([C.refreshOrder(o.id), C.refresh('members', 'stock', 'loyalty', 'deposits', 'notices')]).catch(() => {});
+        // 2.24 · Bill reservasi yang lunas otomatis direkap jadi invoice (kalau belum ada invoice untuk reservasi/bill ini)
+        if (o.res && !(getDb().invoices || []).some((x) => x.status !== 'batal' && (x.res === o.res || x.order === o.id))) {
+          const rv = getDb().reservations.find((x) => x.id === o.res);
+          API.invoiceSave({ kind: 'order', loc: o.loc, order: o.id, dueOn: null, note: rv ? `Reservasi ${rv.code}` : '',
+            billTo: { name: rv?.name || o.cust?.name || 'Tamu reservasi', company: '', address: '', phone: rv?.phone || '', email: '', npwp: '' } })
+            .then(() => C.refresh('invoices')).catch((e) => toast(`Invoice reservasi belum terbuat: ${e.message}`, 'warn'));
+        }
         stockAlert(before, ctx.outlet);
         api.close();
         ui.orderId = null;
@@ -1045,14 +1059,14 @@ export function receiptHtml(db, o, cfg) {
   return `<div ${rcAttr(R)}>
     ${R.logo ? '<img class="logo" src="assets/kaly-logo-dark.svg" alt="kaly">' : ''}<p class="rc-name">${esc(R.name || db.settings.brand.name)}</p>${R.outlet ? `<p>${esc(D.loc(db, o.loc)?.name || '')}</p>` : ''}${R.header ? `<p class="rc-head">${rcLines(R.header)}</p>` : ''}${(R.contacts || []).length ? `<p class="rc-ct">${R.contacts.map((c) => `<span><img src="assets/ic-ct-${c.k}.svg" alt="">${esc(c.v)}</span>`).join('')}</p>` : ''}
     <p>${fmtDate(t)} ${fmtTime(t)}</p>
-    <p>No. ${esc(o.no)} ${o.table ? 'Meja ' + esc([o.table, ...(o.merged || [])].join('+')) : esc(D.TYPE_LABEL[o.type])}${R.cashier ? `<br>Kasir: ${esc(D.cashierName(db, o))}` : ''}</p>${(() => { const rv = o.res && db.reservations.find((x) => x.id === o.res); return rv ? `<p>Reservasi ${esc(rv.name)}, ${rv.pax} orang${rv.code ? ' · ' + esc(rv.code) : ''}${rv.dp > 0 && rv.dpAt ? `<br>DP ${rp(rv.dp)} dibayar ${fmtDT(rv.dpAt)}` : ''}${settled && o.paidAt ? `<br>Pelunasan ${fmtDT(o.paidAt)}` : ''}</p>` : ''; })()}<hr>
+    <p>No. ${esc(o.no)} ${o.table ? 'Meja ' + esc([o.table, ...(o.merged || [])].join('+')) : esc(D.TYPE_LABEL[o.type])}${R.cashier ? `<br>Kasir: ${esc(D.cashierName(db, o))}` : ''}</p>${(() => { const rv = o.res && db.reservations.find((x) => x.id === o.res); return rv ? `<p>Reservasi<br><b style="font-size:1.3em">${esc(rv.name)}</b><br>${rv.pax} orang${rv.code ? ' · ' + esc(rv.code) : ''}${rv.dp > 0 && rv.dpAt ? `<br>DP ${rp(rv.dp)} dibayar ${fmtDT(rv.dpAt)}` : ''}${settled && o.paidAt ? `<br>Pelunasan ${fmtDT(o.paidAt)}` : ''}</p>` : ''; })()}<hr>
     ${o.lines.filter((l) => !l.par && (l.s !== 'void' || (o.status === 'refund' && /^Refund:/.test(l.vr || '')))).map((l) => {
       const ld = l.s === 'void' ? 0 : D.lineDisc(l);   // 2.22 · potongan item tampil tepat di bawah itemnya
       return `<div class="rl"><span>${l.q}× ${esc(l.n)}</span><span>${rp(l.q * l.p)}</span></div>${ld > 0 ? `<div class="rl sub"><span>&nbsp;&nbsp;${esc(l.disc.name || 'Diskon item')}</span><span>-${rp(ld)}</span></div>` : ''}`;
     }).join('')}<hr>
     <div class="rl"><span>Subtotal</span><span>${rp(b.sub)}</span></div>${b.discs.map((d) => `<div class="rl"><span>${esc(d.label)}</span><span>-${rp(d.amt)}</span></div>`).join('')}
     <div class="rl"><span>PB1</span><span>${rp(b.tax)}</span></div>${b.deliv ? `<div class="rl"><span>Ongkir</span><span>${rp(b.deliv)}</span></div>` : ''}${b.round ? `<div class="rl"><span>Pembulatan</span><span>${b.round > 0 ? '-' : '+'}${rp(Math.abs(b.round))}</span></div>` : ''}<div class="rl big"><span>Total</span><span>${rp(b.total)}</span></div>
-    ${settled ? o.pays.map((p) => `<div class="rl"><span>${D.PAY[p.m]?.label || p.m}${p.card ? ' ' + p.card : ''}${p.ref ? ' — ' + esc(p.ref) : ''}</span><span>${rp(p.a + (p.m === 'cash' ? o.change || 0 : 0))}</span></div>`).join('') + (o.change ? `<div class="rl"><span>Kembalian</span><span>${rp(o.change)}</span></div>` : '') : o.status === 'void' ? '' : '<p><b>TAGIHAN SEMENTARA</b></p>' + (qr ? `<img class="rc-qris" src="${qr}" alt="QRIS"><p>Scan QRIS untuk membayar</p>` : '')}
+    ${settled ? o.pays.map((p) => `<div class="rl"><span>${p.m === 'card' && p.ref ? esc(p.ref) : `${D.PAY[p.m]?.label || p.m}${p.card ? ' ' + p.card : ''}${p.ref ? ' — ' + esc(p.ref) : ''}`}</span><span>${rp(p.a + (p.m === 'cash' ? o.change || 0 : 0))}</span></div>`).join('') + (o.change ? `<div class="rl"><span>Kembalian</span><span>${rp(o.change)}</span></div>` : '') : o.status === 'void' ? '' : '<p><b>TAGIHAN SEMENTARA</b></p>' + (qr ? `<img class="rc-qris" src="${qr}" alt="QRIS"><p>Scan QRIS untuk membayar</p>` : '')}
     ${(o.refunds || []).length ? `<hr><p><b>REFUND SEBAGIAN</b></p>${[...new Map(o.refunds.map((x) => [x.batch, x])).values()].map((x) => `<div class="rl"><span>${esc(o.refunds.filter((y) => y.batch === x.batch).map((y) => y.qty + '× ' + y.name).join(', '))}</span><span>-${rp(o.refunds.filter((y) => y.batch === x.batch).reduce((a, y) => a + y.amt, 0))}</span></div>`).join('')}` : ''}
     ${R.member && m ? `<hr><p>Member ${esc(m.name)}${o.earned ? `<br>+${o.earned} poin, total ${num(m.points)} poin` : ''}</p>` : ''}
     ${R.footer ? `<hr><p>${rcLines(R.footer)}</p>` : ''}</div>`;

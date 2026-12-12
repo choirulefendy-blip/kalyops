@@ -408,7 +408,17 @@ export const actions = {
     }
     if (ui.sub === 'sales') {
       const os = salesOrders(db, from, to);
-      downloadCSV(`penjualan-${ui.ent}-${dayKey(from)}-${dayKey(to)}.csv`, [['No', 'Tanggal', 'Outlet', 'Channel', 'Tipe', 'Meja', 'Subtotal', 'Diskon', 'PB1', 'Total', 'Metode', 'Kasir'], ...os.map((o) => [o.no, new Date(o.created).toLocaleString('id-ID'), D.loc(db, o.loc).name, D.CH_LABEL[o.ch], D.TYPE_LABEL[o.type], o.table || '', o.bill.sub, o.bill.disc, o.bill.tax, o.bill.total, o.pays.map((p) => D.PAY[p.m].label).join('+'), o.paidBy === 'online' ? 'Online' : D.userName(db, o.paidBy)])]);
+      // 2.24 · Satu baris per item per nota, seperti rekap transaksi kasir
+      const resName = (o) => (o.res && (db.reservations || []).find((r) => r.id === o.res)?.name) || '';
+      const payTxt = (o) => o.pays.map((p) => (p.m === 'card' && p.ref) || D.PAY[p.m]?.label || p.m).join(' + ');
+      const rows = os.flatMap((o) => o.lines.filter((l) => !l.par && l.s !== 'void').map((l, i) => {
+        const disc = D.lineDisc(l) || 0;
+        return [o.no, new Date(o.created).toLocaleDateString('id-ID'), new Date(o.paidAt || o.created).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+          D.loc(db, o.loc).name, D.TYPE_LABEL[o.type] || '', o.table || '', resName(o) || o.cust?.name || '', o.pax || '',
+          l.n, l.q, l.p, l.q * l.p, disc, l.q * l.p - disc,
+          i ? '' : o.bill.disc, i ? '' : o.bill.tax, i ? '' : o.bill.total, i ? '' : payTxt(o), o.paidBy === 'online' ? 'Online' : D.userName(db, o.paidBy)];
+      }));
+      downloadCSV(`penjualan-item-per-nota-${ui.ent}-${dayKey(from)}-${dayKey(to)}.csv`, [['No nota', 'Tanggal', 'Jam bayar', 'Outlet', 'Tipe', 'Meja', 'Pelanggan / reservasi', 'Pax', 'Item', 'Qty', 'Harga', 'Jumlah', 'Diskon item', 'Jumlah bersih', 'Diskon nota', 'PB1', 'Total nota', 'Metode bayar', 'Kasir'], ...rows]);
     } else if (ui.sub === 'pl' || ui.sub === 'cf' || ui.sub === 'bs') {
       const { days, out } = dailyBalances(db, ui.sub === 'bs' ? startOfDay(Math.min(to, Date.now())) : from, to);
       const accs = db.accounts.filter((a) => out.some((b) => b[a.code]));

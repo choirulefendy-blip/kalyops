@@ -174,7 +174,7 @@ export function mapOrder(r) {
   const o = {
     id: r.id, no: r.no, loc: r.location_id, ch: r.channel, type: r.type, table: r.table_id, merged: r.merged_tables || [], by: r.created_by, term: r.terminal,
     cust: { name: r.customer_name || '', phone: r.customer_phone || '', addr: r.customer_addr || '', ...(r.distance_km != null ? { km: N(r.distance_km) } : {}) },
-    mem: r.member_id, res: r.reservation_id, status: r.status, created: T(r.created_at), sched: T(r.scheduled_at), released: r.released,
+    mem: r.member_id, res: r.reservation_id, pax: r.pax || null, status: r.status, created: T(r.created_at), sched: T(r.scheduled_at), released: r.released,
     delivFee: N(r.delivery_fee), dlv: r.delivery_status, disc: r.discount || {}, bill: r.bill || null, total: NN(r.total),
     paidAt: T(r.paid_at), paidBy: r.paid_by, shift: r.shift_id, change: N(r.change_amount), tendered: N(r.tendered), earned: N(r.earned_points),
     refunds: (r.order_refunds || []).map((x) => ({ line: x.line_id, name: x.item_name, qty: N(x.qty), amt: N(x.amount), m: x.method, card: x.card_id || null, shift: x.shift_id || null, at: T(x.created_at), by: x.created_by, batch: x.batch, reason: x.reason || '', ack: !!x.ack_at })),
