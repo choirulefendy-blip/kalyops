@@ -136,8 +136,8 @@ export default {
     copy(el) { copyText(el.dataset.v); },
     async saveSet(form) { const f = formData(form); await API.saveSettings({ autoConfirmRes: !!f.auto, resDuration: Number(f.dur) || 120 }); await C.refresh('settings'); toast('Aturan reservasi disimpan'); rerender(); },
     resNew(el, e, ctx) {
-      openModal({ title: 'Reservasi baru', size: 'md', body: resForm(getDb(), { src: 'telepon' }) + menuPickerHtml(getDb()), footer: `<button class="btn" data-close>Batal</button><button class="btn btn-pri" data-ok>Simpan</button>`,
-        onMount(m, api) { const getItems = menuPicker(m, []); m.querySelector('[data-ok]').onclick = async () => {
+      openModal({ title: 'Reservasi baru', size: 'md', body: resForm(getDb(), { src: 'telepon' }), footer: `<button class="btn" data-close>Batal</button><button class="btn btn-pri" data-ok>Simpan</button>`,
+        onMount(m, api) { m.querySelector('[data-ok]').onclick = async () => {
           const f = formData(m); f.pax = Number(f.pax) || 1;
           if (!f.name.trim()) return toast('Isi nama tamu', 'warn');
           const db = getDb();
@@ -145,9 +145,7 @@ export default {
           if (!t) return toast('Tidak ada meja kosong untuk jam dan jumlah tamu itu', 'err');
           if (f.table && !D.tableFree(db, t.id, D.resStart(f), db.settings.resDuration)) return toast(`Meja ${t.id} sudah terisi di jam itu`, 'err');
           try {
-            const created = await API.reservationCreate({ name: f.name.trim(), phone: f.phone || '', date: f.date, time: f.time, pax: f.pax, area: f.area || '', table: t.id, join: t.join || [], note: f.note || '', status: 'dikonfirmasi', source: f.src });
-            const its = getItems();
-            if (its.length) await API.reservationItemsSet(created.id, its.map((x) => ({ menu_id: x.menu_id, qty: x.qty, note: x.note })));
+            await API.reservationCreate({ name: f.name.trim(), phone: f.phone || '', date: f.date, time: f.time, pax: f.pax, area: f.area || '', table: t.id, join: t.join || [], note: f.note || '', status: 'dikonfirmasi', source: f.src });
             await C.refresh('reservations');
           }
           catch (err) { return toast(err.message, 'err'); }
@@ -162,8 +160,7 @@ export default {
       const canEditRes = ['owner', 'kasir', 'service'].includes(ctx.user.role) && ['menunggu', 'dikonfirmasi', 'datang'].includes(r.status);
       const DP_METHODS = { cash: 'Tunai', transfer: 'Transfer bank', qris: 'QRIS' };
       openModal({ title: `${r.name} (${r.code})`, size: 'md', body: `<dl class="kv"><dt>Tanggal</dt><dd>${fmtDate(fromKey(r.date), true)}, ${esc(r.time)}</dd><dt>Tamu</dt><dd>${r.pax} orang</dd><dt>Meja</dt><dd>${esc(D.resTableLabel(r))} ${r.area ? `(minta ${esc(r.area)})` : ''}</dd><dt>Sumber</dt><dd>${SRC[r.src] || esc(r.src)}</dd><dt>No. HP</dt><dd>${esc(r.phone)}</dd><dt>Catatan</dt><dd>${esc(r.note || '—')}</dd><dt>Status</dt><dd><span class="badge ${RES_ST[r.status]}">${esc(r.status)}</span></dd>${r.order ? `<dt>Pre-order</dt><dd>${esc(D.order(db, r.order)?.no || '')}</dd>` : ''}</dl>
-        <div class="ri-view">${menuSummary(db, r)}${canEditRes ? `<div class="row"><button class="btn btn-sm" id="ri-edit">${ic('pencil', 14)} Ubah menu</button></div>
-        <div id="ri-box" hidden>${menuPickerHtml(db)}<div class="row"><button class="btn btn-pri btn-sm" id="ri-save">${ic('check', 14)} Simpan menu</button></div></div>` : ''}</div>
+        ${(r.items || []).length ? `<div class="ri-view">${menuSummary(db, r)}</div>` : ''}
         <div class="dp-box"><div class="dp-info${r.dp > 0 ? '' : ' hidden'}" id="dp-info">${r.dp > 0 ? `<div class="row sb"><div><b class="dp-amt">${rp(r.dp)}</b> <span class="badge b-ok">DP lunas</span><br><small class="muted">${esc(DP_METHODS[r.dpMethod] || r.dpMethod)}${r.dpNote ? ' · ' + esc(r.dpNote) : ''}</small></div>${canEditDp ? `<button class="btn btn-sm" id="dp-toggle">${ic('pencil', 14)} Ubah DP</button>` : ''}</div>` : ''}</div>
         ${canEditDp && r.dp === 0 ? `<button class="btn btn-sm" id="dp-toggle">${ic('plus', 14)} Catat DP</button>` : ''}
         <div class="dp-form" id="dp-form" style="display:none">
@@ -176,15 +173,6 @@ export default {
         <a class="btn" href="https://wa.me/${D.waPhone(r.phone)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${ic('send', 15)} Kirim konfirmasi WA</a></div>
         ${r.status === 'datang' ? `<p class="hint">${ctx.user.role === 'kasir' ? 'Tekan "Buka bill di POS" atau ketuk meja ini di Kaly POS untuk mencatat pesanan.' : 'Pesanan tamu dicatat kasir di Kaly POS.'}</p>` : ''}`,
         onMount(m, api) {
-          // 2.23 · Ubah menu pesanan reservasi
-          const getItems = menuPicker(m, r.items || []);
-          m.querySelector('#ri-edit')?.addEventListener('click', () => { const b = m.querySelector('#ri-box'); b.hidden = !b.hidden; });
-          m.querySelector('#ri-save')?.addEventListener('click', async (ev) => {
-            ev.currentTarget.disabled = true;
-            try { await API.reservationItemsSet(r.id, getItems().map((x) => ({ menu_id: x.menu_id, qty: x.qty, note: x.note }))); await C.refresh('reservations'); }
-            catch (err) { ev.currentTarget.disabled = false; return toast(err.message, 'err'); }
-            api.close(); toast('Menu pesanan disimpan'); rerender();
-          });
           // Tombol ubah/tambah DP
           m.querySelector('#dp-toggle')?.addEventListener('click', () => {
             const form = m.querySelector('#dp-form');
