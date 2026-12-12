@@ -162,9 +162,9 @@ export default {
       const canEditRes = ['owner', 'kasir', 'service'].includes(ctx.user.role) && ['menunggu', 'dikonfirmasi', 'datang'].includes(r.status);
       const DP_METHODS = { cash: 'Tunai', transfer: 'Transfer bank', qris: 'QRIS' };
       openModal({ title: `${r.name} (${r.code})`, size: 'md', body: `<dl class="kv"><dt>Tanggal</dt><dd>${fmtDate(fromKey(r.date), true)}, ${esc(r.time)}</dd><dt>Tamu</dt><dd>${r.pax} orang</dd><dt>Meja</dt><dd>${esc(D.resTableLabel(r))} ${r.area ? `(minta ${esc(r.area)})` : ''}</dd><dt>Sumber</dt><dd>${SRC[r.src] || esc(r.src)}</dd><dt>No. HP</dt><dd>${esc(r.phone)}</dd><dt>Catatan</dt><dd>${esc(r.note || '—')}</dd><dt>Status</dt><dd><span class="badge ${RES_ST[r.status]}">${esc(r.status)}</span></dd>${r.order ? `<dt>Pre-order</dt><dd>${esc(D.order(db, r.order)?.no || '')}</dd>` : ''}</dl>
-        <div class="ri-view">${menuSummary(db, r)}${canEditRes ? `<div class="row"><button class="btn btn-sm" id="ri-edit">${ic('edit-2', 14)} Ubah menu</button></div>
+        <div class="ri-view">${menuSummary(db, r)}${canEditRes ? `<div class="row"><button class="btn btn-sm" id="ri-edit">${ic('pencil', 14)} Ubah menu</button></div>
         <div id="ri-box" hidden>${menuPickerHtml(db)}<div class="row"><button class="btn btn-pri btn-sm" id="ri-save">${ic('check', 14)} Simpan menu</button></div></div>` : ''}</div>
-        <div class="dp-box"><div class="dp-info${r.dp > 0 ? '' : ' hidden'}" id="dp-info">${r.dp > 0 ? `<div class="row sb"><div><b class="dp-amt">${rp(r.dp)}</b> <span class="badge b-ok">DP lunas</span><br><small class="muted">${esc(DP_METHODS[r.dpMethod] || r.dpMethod)}${r.dpNote ? ' · ' + esc(r.dpNote) : ''}</small></div>${canEditDp ? `<button class="btn btn-sm" id="dp-toggle">${ic('edit-2', 14)} Ubah DP</button>` : ''}</div>` : ''}</div>
+        <div class="dp-box"><div class="dp-info${r.dp > 0 ? '' : ' hidden'}" id="dp-info">${r.dp > 0 ? `<div class="row sb"><div><b class="dp-amt">${rp(r.dp)}</b> <span class="badge b-ok">DP lunas</span><br><small class="muted">${esc(DP_METHODS[r.dpMethod] || r.dpMethod)}${r.dpNote ? ' · ' + esc(r.dpNote) : ''}</small></div>${canEditDp ? `<button class="btn btn-sm" id="dp-toggle">${ic('pencil', 14)} Ubah DP</button>` : ''}</div>` : ''}</div>
         ${canEditDp && r.dp === 0 ? `<button class="btn btn-sm" id="dp-toggle">${ic('plus', 14)} Catat DP</button>` : ''}
         <div class="dp-form" id="dp-form" style="display:none">
           <label class="fld"><span>Jumlah DP (Rp)</span><input id="dp-amt" type="number" min="0" step="1000" value="${r.dp || ''}" placeholder="0"></label>
@@ -172,9 +172,9 @@ export default {
           <label class="fld"><span>Catatan / No. ref</span><input id="dp-note" value="${esc(r.dpNote || '')}" placeholder="mis. ref transfer"></label></div>
           <div class="row"><button class="btn btn-pri btn-sm" id="dp-save">${ic('check', 14)} Simpan DP</button><button class="btn btn-sm" id="dp-cancel">Batal</button></div>
         </div></div>
-        <div class="row wrap">${r.status === 'menunggu' ? btn('dikonfirmasi', 'Konfirmasi', 'btn-pri') : ''}${['menunggu', 'dikonfirmasi'].includes(r.status) ? btn('datang', 'Tamu datang') + btn('no-show', 'No-show') + btn('batal', 'Batalkan', 'btn-danger-ghost') : ''}${r.status === 'datang' ? btn('selesai', 'Selesai') : ''}
+        <div class="row wrap">${r.status === 'menunggu' ? btn('dikonfirmasi', 'Konfirmasi', 'btn-pri') : ''}${['menunggu', 'dikonfirmasi'].includes(r.status) ? btn('datang', 'Tamu datang') + btn('no-show', 'No-show') + btn('batal', 'Batalkan', 'btn-danger-ghost') : ''}${['datang', 'selesai'].includes(r.status) && !(r.order && (db.orders || []).some((o) => o.id === r.order && o.status !== 'void')) ? btn('no-show', 'Tidak jadi datang') + btn('batal', 'Batalkan', 'btn-danger-ghost') : ''}${r.status === 'datang' && ctx.user.role === 'kasir' ? `<a class="btn btn-pri" href="#/pos?seat=${encodeURIComponent(r.table)}&res=${encodeURIComponent(r.id)}">${ic('receipt', 16)} Buka bill di POS</a>` : ''}${r.status === 'datang' ? btn('selesai', 'Selesai') : ''}
         <a class="btn" href="https://wa.me/${D.waPhone(r.phone)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${ic('send', 15)} Kirim konfirmasi WA</a></div>
-        ${r.status === 'datang' ? `<p class="hint">${ctx.user.role === 'kasir' ? 'Buka Kaly POS, ketuk meja ini untuk mulai mencatat pesanan.' : 'Pesanan tamu dicatat kasir di Kaly POS.'}</p>` : ''}`,
+        ${r.status === 'datang' ? `<p class="hint">${ctx.user.role === 'kasir' ? 'Tekan "Buka bill di POS" atau ketuk meja ini di Kaly POS untuk mencatat pesanan.' : 'Pesanan tamu dicatat kasir di Kaly POS.'}</p>` : ''}`,
         onMount(m, api) {
           // 2.23 · Ubah menu pesanan reservasi
           const getItems = menuPicker(m, r.items || []);
@@ -203,7 +203,7 @@ export default {
             api.close(); toast(amount > 0 ? `DP ${rp(amount)} disimpan` : 'DP dihapus'); rerender();
           });
           // Tombol ubah status
-          m.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-st]'); if (!b) return; const stt = b.dataset.st; b.disabled = true; try { await API.reservationStatus(r.id, stt); await C.refresh('reservations'); } catch (err) { b.disabled = false; return toast(err.message, 'err'); } api.close(); toast(`Status reservasi: ${stt}`); if (stt === 'datang') { go(ctx.user.role === 'kasir' ? 'pos' : 'denah'); } else rerender(); });
+          m.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-st]'); if (!b) return; const stt = b.dataset.st; b.disabled = true; try { await API.reservationStatus(r.id, stt); await C.refresh('reservations'); } catch (err) { b.disabled = false; return toast(err.message, 'err'); } api.close(); toast(`Status reservasi: ${stt}`); if (stt === 'datang') { go(ctx.user.role === 'kasir' ? `pos?seat=${encodeURIComponent(r.table)}&res=${encodeURIComponent(r.id)}` : 'denah'); } else rerender(); });
         } });
     },
   },

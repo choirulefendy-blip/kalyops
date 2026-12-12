@@ -22,13 +22,13 @@ export const orderSettled = (id) => chains.get(id) || Promise.resolve();
 // ---------- Pesanan & kasir ----------
 export async function createOrder(o) {
   await run(sb().from('orders').insert({ id: o.id, location_id: o.loc, type: o.type, table_id: o.table || null, merged_tables: o.merged || [], terminal: o.term || '',
-    customer_name: o.cust?.name || '', customer_phone: o.cust?.phone || '', member_id: o.mem || null, reservation_id: o.res || null }));
+    customer_name: o.cust?.name || '', customer_phone: o.cust?.phone || '', member_id: o.mem || null, reservation_id: o.res || null, ...(o.pax ? { pax: o.pax } : {}) }));
   if (o.res) await run(sb().from('reservations').update({ status: 'datang', order_id: o.id }).eq('id', o.res));
 }
 export const insertLine = (orderId, ln) => run(sb().from('order_lines').insert({ id: ln.id, order_id: orderId, menu_id: ln.m, qty: ln.q, note: ln.note || '' }));
 export const setLineQty = (lineId, q) => (q > 0 ? run(sb().from('order_lines').update({ qty: q }).eq('id', lineId)) : run(sb().from('order_lines').delete().eq('id', lineId)));
 export const setLineNote = (lineId, note) => run(sb().from('order_lines').update({ note }).eq('id', lineId));
-const ORDER_COLS = { type: 'type', table: 'table_id', merged: 'merged_tables', custName: 'customer_name', custPhone: 'customer_phone', dlv: 'delivery_status', note: 'note' };
+const ORDER_COLS = { type: 'type', table: 'table_id', merged: 'merged_tables', custName: 'customer_name', custPhone: 'customer_phone', pax: 'pax', dlv: 'delivery_status', note: 'note' };
 export function updateOrder(id, patch) {
   const row = {};
   for (const [k, v] of Object.entries(patch)) if (ORDER_COLS[k]) row[ORDER_COLS[k]] = v;

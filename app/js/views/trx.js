@@ -18,7 +18,7 @@ const H = { days: 7, list: null, err: '', key: '', open: null, loading: false, i
 const V = { tab: 'trx' };
 
 const isOwner = (ctx) => ctx.user.role === 'owner';
-const payText = (p) => `${D.PAY[p.m]?.label || p.m}${p.card ? ' ' + p.card : ''}`;
+const payText = (p) => (p.m === 'card' && p.ref ? p.ref : `${D.PAY[p.m]?.label || p.m}${p.card ? ' ' + p.card : ''}`);
 const whereText = (r) => (r.table ? 'Meja ' + [r.table, ...(r.merged || [])].join('+') : D.TYPE_LABEL[r.type] || '');
 
 // ---------- Daftar transaksi ----------
@@ -68,9 +68,9 @@ function rowHtml(r) {
   const t = Date.parse(r.t);
   return `<tr class="tx-r st-${r.status}" data-a="txOpen" data-id="${esc(r.id)}" tabindex="0">
     <td class="nowrap"><b>${fmtTime(t)}</b><br><small class="muted">${fmtDate(t)}</small></td>
-    <td><b>${esc(r.no)}</b><br><small class="muted">${esc(whereText(r))}</small></td>
+    <td><b>${esc(r.no)}</b><br><small class="muted">${esc(whereText(r))}</small>${r.res_name || r.customer ? `<br><small><b>${r.res_name ? 'Reservasi: ' : ''}${esc(r.res_name || r.customer)}</b></small>` : ''}</td>
     <td>${esc(r.cashier || '—')}<br><small class="muted">${esc(r.terminal || D.CH_LABEL?.[r.channel] || '')}</small></td>
-    <td class="tx-pm">${r.status === 'void' ? `<small class="muted">${esc(r.void_reason || '')}</small>` : (r.pays || []).map((p) => `<span class="pm-chip">${ic(D.PAY[p.m]?.icon || 'wallet', 13)}${esc(D.PAY[p.m]?.label || p.m)}</span>`).join('')}</td>
+    <td class="tx-pm">${r.status === 'void' ? `<small class="muted">${esc(r.void_reason || '')}</small>` : (r.pays || []).map((p) => `<span class="pm-chip">${ic(D.PAY[p.m]?.icon || 'wallet', 13)}${esc(payText(p))}</span>`).join('')}</td>
     <td class="r"><b class="${r.status === 'refund' ? 'strike' : ''}">${rp(r.total)}</b><br><small class="muted">${num(r.items)} item</small></td>
     <td><span class="badge ${sc}">${sl}</span>${r.prints > 1 ? `<br><small class="muted">dicetak ${r.prints}×</small>` : ''}</td></tr>`;
 }
@@ -90,7 +90,7 @@ function printTrxBillsHtml(bills, f, locName) {
   const byMethod = {};
   for (const b of paid) for (const p of b.pays || []) byMethod[p.m] = (byMethod[p.m] || 0) + Number(p.a || 0);
   const rows = bills.map((b) => {
-    const payLabel = (b.pays || []).map((p) => D.PAY[p.m]?.label || p.m).join(', ');
+    const payLabel = (b.pays || []).map((p) => (p.m === 'card' && p.ref) || D.PAY[p.m]?.label || p.m).join(', ');
     const loc2 = b.table ? `Meja ${b.table}` : D.TYPE_LABEL?.[b.type] || '';
     return `<tr><td>${esc(b.no || '')}</td><td>${b.paid_at ? fmtTime(Date.parse(b.paid_at)) : ''}</td><td>${esc(loc2)}</td><td>${esc(b.cashier || '')}</td><td>${esc(payLabel)}</td><td class="r">${b.status === 'void' ? '—' : rp(b.total)}</td><td>${({ paid: 'OK', refund: 'REF', void: 'BTL' })[b.status] || b.status}</td></tr>`;
   }).join('');
